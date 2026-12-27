@@ -14,10 +14,10 @@ from app.services.pose_attention import score_pose
 from app.services.expression import ExpressionEstimator
 
 try:
-    from ultralytics import YOLO  # type: ignore
+    from app.services.pose_onnx import PoseModel
     _HAS_YOLO = True
 except Exception:
-    YOLO = None
+    PoseModel = None
     _HAS_YOLO = False
 
 
@@ -254,33 +254,23 @@ class VideoAnalyzer:
 
     def _get_yolo(self):
         if self._yolo is None and _HAS_YOLO:
-            self._yolo = YOLO(self._model_name)
+            weights = Path(__file__).resolve().parents[2] / Path(self._model_name).with_suffix(".onnx").name
+            self._yolo = PoseModel(str(weights))
             self._active_model_label = f"{Path(self._model_name).stem}-iou"
         return self._yolo
 
     def _detect_people(self, frame: np.ndarray) -> list[tuple[int, int, int, int]]:
         if _HAS_YOLO:
             model = self._get_yolo()
-            results = model(
-                frame,
-                classes=[0],
-                conf=self._conf,
-                imgsz=self._imgsz,
-                verbose=False,
-            )
+            found, kpts = model(frame, conf=self._conf, imgsz=self._imgsz)
             boxes: list[tuple[int, int, int, int]] = []
             self._poses = {}
-            for r in results:
-                if r.boxes is None or len(r.boxes) == 0:
+            for b, k in zip(found, kpts):
+                x1, y1, x2, y2 = map(int, b)
+                if (x2 - x1) < 18 or (y2 - y1) < 18:
                     continue
-                kpts = r.keypoints.data.cpu().numpy() if r.keypoints is not None else None
-                for i, b in enumerate(r.boxes.xyxy.cpu().numpy()):
-                    x1, y1, x2, y2 = map(int, b)
-                    if (x2 - x1) < 18 or (y2 - y1) < 18:
-                        continue
-                    boxes.append((x1, y1, x2, y2))
-                    if kpts is not None:
-                        self._poses[(x1, y1, x2, y2)] = kpts[i]
+                boxes.append((x1, y1, x2, y2))
+                self._poses[(x1, y1, x2, y2)] = k
             return boxes
 
         if self._hog is None:
