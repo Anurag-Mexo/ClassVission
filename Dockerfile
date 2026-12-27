@@ -22,7 +22,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY seed_clips ./seed_clips
 COPY yolov8n-pose.onnx ./
-RUN mkdir -p /app/data /app/Classroom_videos && useradd --create-home appuser && chown -R appuser:appuser /app
+COPY yolov8n-pose.onnx ./
+COPY Classroom_videos /app/Classroom_videos
+RUN mkdir -p /app/data && useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8001
