@@ -228,6 +228,7 @@ class VideoAnalyzer:
         self._imgsz = imgsz if imgsz is not None else int(os.getenv("YOLO_IMGSZ", "480"))
         self._front = os.getenv("CLASS_FRONT", "camera").strip().lower()
         self._poses: dict[tuple[int, int, int, int], Any] = {}
+        self._mode = os.getenv("CLASS_MODE", "lesson").strip().lower()
         self._yolo = None
         self._active_model_label = f"{Path(model_name).stem}-iou"
         self.expression_estimator = ExpressionEstimator()
@@ -510,7 +511,7 @@ class VideoAnalyzer:
                     frame_expr_counts[expr_label] = frame_expr_counts.get(expr_label, 0) + 1
                     expression_distribution[expr_label] = expression_distribution.get(expr_label, 0) + 1
 
-                    pose = score_pose(self._poses.get(box), self._front)
+                    pose = score_pose(self._poses.get(box), self._front, self._mode)
                     if pose is None and tr.ema_attention is None:
                         eng, att, overall, st = 0.0, 0.0, 0.0, "unknown"
                     else:
@@ -636,7 +637,8 @@ class VideoAnalyzer:
             if tr.total_votes > 0 and (tr.teacher_votes / float(tr.total_votes)) > 0.5:
                 excluded_tracks_count += 1
                 continue
-            if not tr.engagements:
+            # One- or two-frame tracks are usually duplicates or false detections.
+            if len(tr.engagements) < min(3, len(results)):
                 continue
             avg_e = round(sum(tr.engagements) / len(tr.engagements), 1)
             avg_a = round(sum(tr.attentions) / len(tr.attentions), 1)

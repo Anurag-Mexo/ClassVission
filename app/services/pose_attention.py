@@ -8,7 +8,7 @@ from __future__ import annotations
 CONF = 0.5
 
 
-def score_pose(kpts, front: str = "camera") -> float | None:
+def score_pose(kpts, front: str = "camera", mode: str = "lesson") -> float | None:
     """kpts: 17x3 (x, y, confidence). front: camera | back (camera is behind the students) | left | right.
 
     Returns 0-100, or None when the head cannot be judged.
@@ -49,5 +49,6 @@ def score_pose(kpts, front: str = "camera") -> float | None:
     if seen(lsh) and seen(rsh):
         width = max(abs(lsh[0] - rsh[0]), 1.0)
         if ((lsh[1] + rsh[1]) / 2 - nose[1]) / width < 0.25:
-            score = min(score, 35.0)
+            # Exam: head down is desk work. Lesson: notes or slacking, can't tell.
+            return 85.0 if mode == "exam" else min(score, 35.0)
     return score
