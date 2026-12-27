@@ -17,6 +17,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app import __version__
@@ -358,10 +359,11 @@ def _run_analysis_and_persist(
     occupied = [f for f in frames if f.headcount > 0]
     avg_headcount = round(sum(f.headcount for f in frames) / len(frames), 1)
     peak_headcount = max(f.headcount for f in frames)
-    if occupied:
-        avg_engagement = round(sum(f.engagement_score for f in occupied) / len(occupied), 1)
-        avg_attention = round(sum(f.attention_score for f in occupied) / len(occupied), 1)
-        class_score = round(sum(f.class_score for f in occupied) / len(occupied), 1)
+    scored_frames = [f for f in occupied if any(s.status != "unknown" for s in f.students)]
+    if scored_frames:
+        avg_engagement = round(sum(f.engagement_score for f in scored_frames) / len(scored_frames), 1)
+        avg_attention = round(sum(f.attention_score for f in scored_frames) / len(scored_frames), 1)
+        class_score = round(sum(f.class_score for f in scored_frames) / len(scored_frames), 1)
     else:
         avg_engagement = 0.0
         avg_attention = 0.0
@@ -425,6 +427,11 @@ def _run_analysis_and_persist(
         "title": clip["title"],
         "tags": clip["tags"],
         "classroom_id": classroom_id,
+        "subject": subject,
+        "instructor_name": instructor_name,
+        "notes": notes,
+        "is_featured": clip.get("is_featured", False),
+        "created_at": clip.get("created_at"),
         "detector": analyzer.backend_name,
         "expression_backend": meta["expression_backend"],
         "dominant_expression": meta["dominant_expression"],
@@ -441,13 +448,6 @@ def _run_analysis_and_persist(
         "avg_loudness_db": avg_loudness_db,
         "peak_loudness_db": peak_loudness_db,
         "loudness_timeline": loudness_series,
-        "title": title or filename,
-        "filename": filename,
-        "classroom_id": classroom_id,
-        "subject": subject,
-        "instructor_name": instructor_name,
-        "notes": notes,
-        "tags": _parse_tags_csv(tags_csv),
         "avg_engagement_score": avg_engagement,
         "avg_attention_score": avg_attention,
         "class_score": class_score,
@@ -691,11 +691,11 @@ def get_clip_frame(clip_id: int, frame_idx: int) -> Response:
 
 
 @app.get("/api/v1/clips/{clip_id}/video.mp4", tags=["clips"])
-def get_clip_video(clip_id: int) -> Response:
+def get_clip_video(clip_id: int) -> FileResponse:
     p = clip_storage.video_path(clip_id)
     if not p.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Annotated video not found.")
-    return Response(content=p.read_bytes(), media_type="video/mp4")
+    return FileResponse(path=p, media_type="video/mp4")
 
 
 @app.get("/api/v1/clips/{clip_id}/report.csv", tags=["reports"])
@@ -734,14 +734,14 @@ def get_clip_report_json(clip_id: int, rt: EdgeRuntime = Depends(get_runtime)) -
 
 
 @app.get("/api/v1/analyze/latest.mp4", tags=["live-video"])
-def get_latest_annotated_video() -> Response:
+def get_latest_annotated_video() -> FileResponse:
     cid = live_state.get("last_clip_id")
     if not cid:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No annotated video available yet.")
     p = clip_storage.video_path(int(cid))
     if not p.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Annotated video not found.")
-    return Response(content=p.read_bytes(), media_type="video/mp4")
+    return FileResponse(path=p, media_type="video/mp4")
 
 
 @app.get("/api/v1/analyze/latest", tags=["live-video"])
@@ -820,7 +820,6 @@ def analytics_summary(rt: EdgeRuntime = Depends(get_runtime)) -> DashboardSummar
 
 
 DEFAULT_CLASSROOM_VIDEOS_DIR = (Path(__file__).resolve().parent.parent.parent / "Classroom_videos")
-SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
 
 
 def _resolve_videos_dir(custom_dir: str | None = None) -> Path:

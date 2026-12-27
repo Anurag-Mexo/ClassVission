@@ -281,6 +281,7 @@ class EdgeStore:
     def ensure_default_users(self) -> None:
         """Idempotently ensure default login accounts exist without seeding simulated data."""
         now_iso = datetime.now(timezone.utc).isoformat()
+        demo_flag = 1 if self.demo_mode else 0
         with self._lock, self._conn:
             for email, password, full_name, role, dept in DEMO_USERS:
                 existing = self._conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
@@ -289,9 +290,9 @@ class EdgeStore:
                         """
                         INSERT INTO users (email, password_hash, full_name, role, department,
                                            is_demo_account, must_change_password, created_at)
-                        VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (email, hash_password(password), full_name, role.value, dept, now_iso),
+                        (email, hash_password(password), full_name, role.value, dept, demo_flag, demo_flag, now_iso),
                     )
 
     def seed_demo_data(self, force_reset: bool = False) -> dict[str, int]:

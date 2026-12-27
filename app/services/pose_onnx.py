@@ -34,7 +34,12 @@ class PoseModel:
             return np.empty((0, 4)), np.empty((0, 17, 3))
         xywh = pred[:, :4].copy()
         xywh[:, :2] -= xywh[:, 2:] / 2
-        keep = np.array(cv2.dnn.NMSBoxes(xywh.tolist(), pred[:, 4].tolist(), conf, 0.65)).reshape(-1)
+        keep = np.asarray(
+            cv2.dnn.NMSBoxes(xywh.tolist(), pred[:, 4].tolist(), conf, 0.65),
+            dtype=np.int64,
+        ).reshape(-1)
+        if keep.size == 0:
+            return np.empty((0, 4)), np.empty((0, 17, 3))
         boxes = np.concatenate([xywh[keep, :2], xywh[keep, :2] + xywh[keep, 2:]], axis=1)
         boxes = (boxes - [left, top, left, top]) / scale
         boxes = np.clip(boxes, 0, [w, h, w, h])

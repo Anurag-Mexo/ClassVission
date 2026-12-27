@@ -615,6 +615,31 @@ class VideoAnalyzer:
                 writer.release()
             gc.collect()
 
+        if video_output_path is not None and video_output_path.exists() and video_output_path.stat().st_size > 1000:
+            import shutil
+            import subprocess
+
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if ffmpeg_bin:
+                h264_tmp = video_output_path.with_suffix(".h264.mp4")
+                try:
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_bin, "-y", "-i", str(video_output_path),
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            "-movflags", "+faststart", str(h264_tmp),
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=60,
+                    )
+                    if proc.returncode == 0 and h264_tmp.exists() and h264_tmp.stat().st_size > 1000:
+                        h264_tmp.replace(video_output_path)
+                    else:
+                        h264_tmp.unlink(missing_ok=True)
+                except Exception:
+                    h264_tmp.unlink(missing_ok=True)
+
         video_saved = bool(
             video_output_path is not None
             and video_output_path.exists()
