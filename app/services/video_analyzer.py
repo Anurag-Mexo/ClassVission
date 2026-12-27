@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import gc
+import os
 from dataclasses import asdict, dataclass, field
 from math import hypot
 from pathlib import Path
 from typing import Any, Callable
 
-import gc
-import os
 import cv2
 import numpy as np
 
@@ -140,10 +140,10 @@ class _StudentTrack:
         return s_eng, s_att, s_ov
 
 
-
 def estimate_video_loudness_timeline(video_path: Path, timestamps_sec: list[float]) -> tuple[list[float], float]:
     """Compute per-frame loudness (dBFS/approx SPL) via ffmpeg PCM if available, else deterministic fallback."""
-    import shutil, subprocess, wave
+    import shutil, subprocess, tempfile, wave
+
     n = len(timestamps_sec)
     if n == 0:
         return [], 45.0
@@ -194,7 +194,6 @@ def encode_annotated_mp4(frames_bgr: list[np.ndarray], out_path: Path, fps: floa
     if not frames_bgr:
         return False
     h, w = frames_bgr[0].shape[:2]
-    # Ensure even dimensions for wider codec compatibility
     even_w = w - (w % 2)
     even_h = h - (h % 2)
     out_fps = max(1.0, min(float(fps), 15.0))
@@ -217,7 +216,12 @@ def encode_annotated_mp4(frames_bgr: list[np.ndarray], out_path: Path, fps: floa
 class VideoAnalyzer:
     """Fast CPU-friendly classroom analyzer with YOLOv8, IoU tracking, expression reading, and teacher exclusion."""
 
-    def __init__(self,model_name: str = "yolov8n.pt",conf: float = 0.28,imgsz: int | None = None,) -> None:
+    def __init__(
+        self,
+        model_name: str = "yolov8n.pt",
+        conf: float = 0.28,
+        imgsz: int | None = None,
+    ) -> None:
         self._model_name = model_name
         self._conf = conf
         self._imgsz = imgsz if imgsz is not None else int(os.getenv("YOLO_IMGSZ", "320"))
@@ -417,7 +421,10 @@ class VideoAnalyzer:
         prev_gray: np.ndarray | None = None
         results: list[FrameAnalysis] = []
         annotated_frames_jpg: list[bytes] = []
-        annotated_frames_bgr: list[np.ndarray] = []
+
+        writer: cv2.VideoWriter | None = None
+        out_size: tuple[int, int] | None = None
+        out_fps = max(1.0, min(float(sample_fps * 2.0), 15.0))
 
         tracks: dict[int, _StudentTrack] = {}
         all_tracks: list[_StudentTrack] = []
@@ -491,7 +498,6 @@ class VideoAnalyzer:
                     tr.total_votes += 1
                     if is_teacher:
                         tr.teacher_votes += 1
-                    # Also flag roaming individuals once enough history exists
                     if exclude_teachers and not is_teacher and len(tr.centroids) >= 4:
                         xs = [pt[0] for pt in tr.centroids]
                         if (max(xs) - min(xs)) > w * 0.35:
@@ -602,7 +608,22 @@ class VideoAnalyzer:
                     sc = 960 / float(w)
                     annotated = cv2.resize(annotated, (960, int(h * sc)))
 
-                annotated_frames_bgr.append(annotated)
+                if video_output_path is not None:
+                    if writer is None:
+                        ah, aw = annotated.shape[:2]
+                        even_w = aw - (aw % 2)
+                        even_h = ah - (ah % 2)
+                        out_size = (even_w, even_h)
+                        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                        writer = cv2.VideoWriter(str(video_output_path), fourcc, out_fps, out_size)
+                    if writer.isOpened() and out_size is not None:
+                        frame_to_write = (
+                            cv2.resize(annotated, out_size)
+                            if (annotated.shape[1], annotated.shape[0]) != out_size
+                            else annotated
+                        )
+                        writer.write(frame_to_write)
+
                 ok_enc, buf = cv2.imencode(".jpg", annotated, [int(cv2.IMWRITE_JPEG_QUALITY), 82])
                 if ok_enc:
                     annotated_frames_jpg.append(buf.tobytes())
@@ -619,10 +640,15 @@ class VideoAnalyzer:
                 frame_idx += 1
         finally:
             cap.release()
+            if writer is not None:
+                writer.release()
+            gc.collect()
 
-        video_saved = False
-        if video_output_path is not None and annotated_frames_bgr:
-            video_saved = encode_annotated_mp4(annotated_frames_bgr, video_output_path, fps=max(1.0, sample_fps * 2.0))
+        video_saved = bool(
+            video_output_path is not None
+            and video_output_path.exists()
+            and video_output_path.stat().st_size > 1000
+        )
 
         roster: list[StudentSummary] = []
         excluded_tracks_count = 0
