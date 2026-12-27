@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 import cv2
 import numpy as np
+from app.services.pose_attention import score_pose
 
 from app.services.expression import ExpressionEstimator
 
@@ -218,13 +219,15 @@ class VideoAnalyzer:
 
     def __init__(
         self,
-        model_name: str = "yolov8n.pt",
+        model_name: str = "yolov8n-pose.pt",
         conf: float = 0.28,
         imgsz: int | None = None,
     ) -> None:
         self._model_name = model_name
         self._conf = conf
-        self._imgsz = imgsz if imgsz is not None else int(os.getenv("YOLO_IMGSZ", "320"))
+        self._imgsz = imgsz if imgsz is not None else int(os.getenv("YOLO_IMGSZ", "480"))
+        self._front = os.getenv("CLASS_FRONT", "camera").strip().lower()
+        self._poses: dict[tuple[int, int, int, int], Any] = {}
         self._yolo = None
         self._active_model_label = f"{Path(model_name).stem}-iou"
         self.expression_estimator = ExpressionEstimator()
@@ -265,14 +268,18 @@ class VideoAnalyzer:
                 verbose=False,
             )
             boxes: list[tuple[int, int, int, int]] = []
+            self._poses = {}
             for r in results:
                 if r.boxes is None or len(r.boxes) == 0:
                     continue
-                for b in r.boxes.xyxy.cpu().numpy():
+                kpts = r.keypoints.data.cpu().numpy() if r.keypoints is not None else None
+                for i, b in enumerate(r.boxes.xyxy.cpu().numpy()):
                     x1, y1, x2, y2 = map(int, b)
                     if (x2 - x1) < 18 or (y2 - y1) < 18:
                         continue
                     boxes.append((x1, y1, x2, y2))
+                    if kpts is not None:
+                        self._poses[(x1, y1, x2, y2)] = kpts[i]
             return boxes
 
         if self._hog is None:
@@ -336,26 +343,6 @@ class VideoAnalyzer:
         standing_tall_foreground = bh > frame_h * 0.55 and aspect > 2.1 and bh > med_h * 1.32
         return significantly_taller or standing_tall_foreground
 
-    def _score_from_motion(self, motion_ratio: float, global_motion: float) -> tuple[float, float, float, str]:
-        rel_motion = max(0.0, motion_ratio - global_motion * 0.65)
-        if rel_motion < 0.015:
-            status = "focused"
-            attention = 91.0 - (rel_motion * 240.0)
-            engagement = 78.0 + (rel_motion * 340.0)
-        elif rel_motion < 0.055:
-            status = "engaged"
-            attention = 84.0 - ((rel_motion - 0.015) * 180.0)
-            engagement = 88.0 - ((rel_motion - 0.015) * 140.0)
-        else:
-            status = "active"
-            attention = max(48.0, 72.0 - ((rel_motion - 0.055) * 180.0))
-            engagement = max(55.0, 80.0 - ((rel_motion - 0.055) * 160.0))
-
-        engagement = round(max(0.0, min(100.0, engagement)), 1)
-        attention = round(max(0.0, min(100.0, attention)), 1)
-        overall = round(engagement * 0.55 + attention * 0.45, 1)
-        return engagement, attention, overall, status
-
     def _score_color_bgr(self, score: float) -> tuple[int, int, int]:
         if score >= 80:
             return (153, 211, 52)   # Emerald
@@ -418,7 +405,6 @@ class VideoAnalyzer:
         effective_total = min(total_video_frames, max_frames) if total_video_frames > 0 else max_frames
         est_samples = max(1, effective_total // frame_step + 1)
 
-        prev_gray: np.ndarray | None = None
         results: list[FrameAnalysis] = []
         annotated_frames_jpg: list[bytes] = []
 
@@ -446,16 +432,6 @@ class VideoAnalyzer:
 
                 h, w = frame.shape[:2]
                 max_match_dist = max(90.0, w * 0.16)
-
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                if prev_gray is not None:
-                    diff = cv2.absdiff(gray, prev_gray)
-                    _, thresh = cv2.threshold(diff, 25, 255, cv2.THRESH_BINARY)
-                    global_motion = float(np.count_nonzero(thresh)) / float(thresh.size)
-                else:
-                    thresh = None
-                    global_motion = 0.0
-                prev_gray = gray
 
                 boxes = self._detect_people(frame)
 
@@ -534,20 +510,22 @@ class VideoAnalyzer:
                     frame_expr_counts[expr_label] = frame_expr_counts.get(expr_label, 0) + 1
                     expression_distribution[expr_label] = expression_distribution.get(expr_label, 0) + 1
 
-                    if thresh is not None and cx2 > cx1 and cy2 > cy1:
-                        roi = thresh[cy1:cy2, cx1:cx2]
-                        roi_motion = float(np.count_nonzero(roi)) / float(max(1, roi.size))
+                    pose = score_pose(self._poses.get(box), self._front)
+                    if pose is None and tr.ema_attention is None:
+                        eng, att, overall, st = 0.0, 0.0, 0.0, "unknown"
                     else:
-                        roi_motion = global_motion
-
-                    raw_eng, raw_att, _, st = self._score_from_motion(roi_motion, global_motion)
-                    eng, att, overall = tr.smooth(raw_eng, raw_att)
+                        if pose is None:
+                            pose = tr.ema_attention
+                        # One signal only: engagement and attention are the same estimate.
+                        eng, att, overall = tr.smooth(pose, pose)
+                        st = "focused" if overall >= 75 else "engaged" if overall >= 55 else "distracted"
                     zone = self._zone_for_box(box, w)
                     zones[zone] += 1
 
-                    tr.engagements.append(eng)
-                    tr.attentions.append(att)
-                    tr.statuses.append(st)
+                    if st != "unknown":
+                        tr.engagements.append(eng)
+                        tr.attentions.append(att)
+                        tr.statuses.append(st)
                     tr.expressions.append(expr_label)
                     tr.zones.append(zone)
 
@@ -565,14 +543,16 @@ class VideoAnalyzer:
                         is_teacher_candidate=False,
                     )
                     frame_students.append(snap)
-                    tag_text = f"{tr.student_id} {overall:.0f}% {expr_label}"
+                    tag_text = f"{tr.student_id} ?" if st == "unknown" else f"{tr.student_id} {overall:.0f}% {st}"
                     self._draw_modern_box(annotated, (cx1, cy1, cx2, cy2), tag_text, overall)
 
                 frame_students.sort(key=lambda s: int(s.student_id[1:]))
                 if frame_students:
-                    f_eng = round(sum(s.engagement_score for s in frame_students) / len(frame_students), 1)
-                    f_att = round(sum(s.attention_score for s in frame_students) / len(frame_students), 1)
-                    f_cls = round(sum(s.overall_score for s in frame_students) / len(frame_students), 1)
+                    scored = [s for s in frame_students if s.status != "unknown"]
+                    n = max(1, len(scored))
+                    f_eng = round(sum(s.engagement_score for s in scored) / n, 1)
+                    f_att = round(sum(s.attention_score for s in scored) / n, 1)
+                    f_cls = round(sum(s.overall_score for s in scored) / n, 1)
                     counts: dict[str, int] = {}
                     for s in frame_students:
                         counts[s.status] = counts.get(s.status, 0) + 1

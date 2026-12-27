@@ -93,6 +93,7 @@ def _candidate_video_dirs() -> list[Path]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     rt = get_runtime()
+    clip_storage.restore_seed_clips(Path(__file__).resolve().parent.parent / "seed_clips")
     rt.store.reconcile_clips_from_disk(clip_storage)
     rt.store.fail_interrupted_jobs()
     try:

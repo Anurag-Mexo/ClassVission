@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir torch torchvision --index-url https://download.py
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY seed_clips ./seed_clips
 COPY yolov8n.pt ./
 COPY Classroom_videos /app/Classroom_videos
 RUN mkdir -p /app/data && useradd --create-home appuser && chown -R appuser:appuser /app

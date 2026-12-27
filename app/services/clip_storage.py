@@ -18,6 +18,15 @@ class ClipStorage:
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
+    def restore_seed_clips(self, seed_dir: Path) -> None:
+        """Copy bundled default analyses into storage if they are not there."""
+        if not seed_dir.is_dir():
+            return
+        for src in seed_dir.iterdir():
+            dst = self.base_dir / src.name
+            if src.is_dir() and not dst.exists():
+                shutil.copytree(src, dst)
+
     def clip_dir(self, clip_id: int) -> Path:
         d = self.base_dir / str(clip_id)
         d.mkdir(parents=True, exist_ok=True)

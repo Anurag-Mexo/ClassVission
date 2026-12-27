@@ -1,0 +1,6 @@
+# Local database and uploaded clips
+data/
+__pycache__/
+*.pyc
+.venv/
+.env
