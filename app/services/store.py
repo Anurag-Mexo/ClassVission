@@ -934,13 +934,12 @@ class EdgeStore:
         return self.get_job(job_id)
 
     def fail_interrupted_jobs(self) -> None:
-    with self._lock, self._conn:
-        self._conn.execute(
-            "UPDATE analysis_jobs SET status='failed', stage='failed', "
-            "error='Interrupted by server restart' "
-            "WHERE status NOT IN ('completed', 'failed')"
-        )
-
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE analysis_jobs SET status='failed', stage='failed', "
+                "error='Interrupted by server restart' "
+                "WHERE status NOT IN ('completed', 'failed')"
+            )
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
             r = self._conn.execute("SELECT * FROM analysis_jobs WHERE id = ?", (job_id,)).fetchone()
