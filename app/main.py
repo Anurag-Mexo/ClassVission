@@ -9,6 +9,7 @@ import shutil
 import os
 
 from contextlib import asynccontextmanager
+import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,6 +45,8 @@ from app.services.report_generator import build_csv_report, build_html_report, b
 from app.services.video_analyzer import VideoAnalyzer
 
 runtime: EdgeRuntime | None = None
+# Only one analysis at a time; extra jobs wait instead of multiplying memory use.
+analysis_lock = threading.Lock()
 analyzer = VideoAnalyzer()
 
 live_state: dict[str, Any] = {
@@ -302,7 +305,12 @@ def _move_across_devices(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
         src.unlink(missing_ok=True)
 
-def _run_analysis_and_persist(
+def _run_analysis_and_persist(**kwargs: Any) -> dict[str, Any]:
+    with analysis_lock:
+        return _analyze_and_persist(**kwargs)
+
+
+def _analyze_and_persist(
     *,
     rt: EdgeRuntime,
     tmp_path: Path,

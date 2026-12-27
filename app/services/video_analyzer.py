@@ -156,7 +156,7 @@ def estimate_video_loudness_timeline(video_path: Path, timestamps_sec: list[floa
                 wav_path = Path(tf.name)
             try:
                 cmd = [
-                    ffmpeg_bin, "-y", "-i", str(video_path),
+                    ffmpeg_bin, "-y", "-threads", "1", "-i", str(video_path), "-vn",
                     "-ac", "1", "-ar", "8000", "-f", "wav", str(wav_path),
                 ]
                 proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
@@ -385,7 +385,9 @@ class VideoAnalyzer:
         progress_callback: Callable[[int, int, float, int], None] | None = None,
         video_output_path: Path | None = None,
     ) -> tuple[list[FrameAnalysis], list[StudentSummary], list[bytes], dict[str, Any]]:
-        cap = cv2.VideoCapture(str(video_path))
+        # One thread: each extra decoder thread holds its own full-size frames in RAM.
+        cv2.setNumThreads(1)
+        cap = cv2.VideoCapture(str(video_path), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 1])
         if not cap.isOpened():
             raise ValueError("Could not open video file.")
 
@@ -414,12 +416,16 @@ class VideoAnalyzer:
         sample_idx = 0
         try:
             while frame_idx <= max_frames:
-                ok, frame = cap.read()
-                if not ok:
+                if not cap.grab():
                     break
                 if frame_idx % frame_step != 0:
                     frame_idx += 1
                     continue
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
+                if frame.shape[1] > 960:  # shrink early, not after all the processing
+                    frame = cv2.resize(frame, (960, int(frame.shape[0] * 960 / frame.shape[1])))
 
                 h, w = frame.shape[:2]
                 max_match_dist = max(90.0, w * 0.16)
@@ -625,8 +631,8 @@ class VideoAnalyzer:
                 try:
                     proc = subprocess.run(
                         [
-                            ffmpeg_bin, "-y", "-i", str(video_output_path),
-                            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                            ffmpeg_bin, "-y", "-threads", "1", "-i", str(video_output_path),
+                            "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p",
                             "-movflags", "+faststart", str(h264_tmp),
                         ],
                         stdout=subprocess.DEVNULL,
