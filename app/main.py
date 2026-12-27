@@ -6,6 +6,7 @@ Run with:
 
 from __future__ import annotations
 import shutil
+import os
 
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -52,6 +53,7 @@ live_state: dict[str, Any] = {
     "run_id": 0,
 }
 
+SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
 
 class SettingsUpdateRequest(BaseModel):
     blur_faces: bool | None = None
@@ -75,6 +77,18 @@ def get_current_claims(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Valid bearer token required.")
     return claims
 
+def _candidate_video_dirs() -> list[Path]:
+    here = Path(__file__).resolve()
+    candidates: list[Path] = []
+    env_dir = os.getenv("CLASSROOM_VIDEOS_DIR", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir).expanduser())
+    candidates.extend([
+        here.parent.parent / "Classroom_videos",        # /app/Classroom_videos (Docker)
+        here.parent.parent.parent / "Classroom_videos", # repo root (local dev)
+        Path("/Classroom_videos"),
+    ])
+    return candidates
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -802,7 +816,11 @@ SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
 def _resolve_videos_dir(custom_dir: str | None = None) -> Path:
     if custom_dir and custom_dir.strip():
         return Path(custom_dir.strip()).expanduser().resolve()
-    return DEFAULT_CLASSROOM_VIDEOS_DIR.resolve()
+    for candidate in _candidate_video_dirs():
+        resolved = candidate.resolve()
+        if resolved.is_dir():
+            return resolved
+    return (Path(__file__).resolve().parent.parent / "Classroom_videos").resolve()
 
 
 @app.get("/api/v1/local-videos", tags=["clips"])
