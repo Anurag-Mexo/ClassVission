@@ -5,6 +5,8 @@ from math import hypot
 from pathlib import Path
 from typing import Any, Callable
 
+import gc
+import os
 import cv2
 import numpy as np
 
@@ -215,10 +217,10 @@ def encode_annotated_mp4(frames_bgr: list[np.ndarray], out_path: Path, fps: floa
 class VideoAnalyzer:
     """Fast CPU-friendly classroom analyzer with YOLOv8, IoU tracking, expression reading, and teacher exclusion."""
 
-    def __init__(self, model_name: str = "yolov8n.pt", conf: float = 0.28, imgsz: int = 640) -> None:
+    def __init__(self,model_name: str = "yolov8n.pt",conf: float = 0.28,imgsz: int | None = None,) -> None:
         self._model_name = model_name
         self._conf = conf
-        self._imgsz = imgsz
+        self._imgsz = imgsz if imgsz is not None else int(os.getenv("YOLO_IMGSZ", "320"))
         self._yolo = None
         self._active_model_label = f"{Path(model_name).stem}-iou"
         self.expression_estimator = ExpressionEstimator()
