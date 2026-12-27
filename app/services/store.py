@@ -1013,13 +1013,13 @@ class EdgeStore:
 
             trend_rows = self._conn.execute(
                 """
-                SELECT substr(observed_at, 12, 5) AS hhmm,
+                SELECT substr(observed_at, 12, 5) AS hhmm, substr(observed_at, 1, 16) AS minute,
                        ROUND(AVG(engagement_score), 1) AS eng,
                        ROUND(AVG(attention_score), 1) AS att,
                        ROUND(AVG(noise_level_db), 1) AS noise
                 FROM observations
-                GROUP BY hhmm
-                ORDER BY observed_at ASC
+                GROUP BY minute
+                ORDER BY minute DESC
                 LIMIT 16
                 """
             ).fetchall()
@@ -1030,7 +1030,7 @@ class EdgeStore:
                     "attention": float(r["att"] or 0.0),
                     "noise_db": float(r["noise"] or 0.0),
                 }
-                for r in trend_rows
+                for r in reversed(trend_rows)
             ]
 
             return DashboardSummary(
