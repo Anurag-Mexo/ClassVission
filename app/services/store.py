@@ -35,7 +35,6 @@ DEMO_USERS: list[tuple[str, str, str, UserRole, str]] = [
     ("operator@classvision.local", "OperatorDemo!2026", "Rohan Verma", UserRole.OPERATOR, "Campus IT"),
 ]
 
-
 class EdgeStore:
     """Thread-safe SQLite repository initialized automatically at startup."""
 
@@ -933,6 +932,14 @@ class EdgeStore:
         with self._lock, self._conn:
             self._conn.execute(f"UPDATE analysis_jobs SET {', '.join(fields)} WHERE id = ?", vals)
         return self.get_job(job_id)
+
+    def fail_interrupted_jobs(self) -> None:
+    with self._lock, self._conn:
+        self._conn.execute(
+            "UPDATE analysis_jobs SET status='failed', stage='failed', "
+            "error='Interrupted by server restart' "
+            "WHERE status NOT IN ('completed', 'failed')"
+        )
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:

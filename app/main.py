@@ -93,6 +93,8 @@ def _candidate_video_dirs() -> list[Path]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     rt = get_runtime()
+    rt.store.reconcile_clips_from_disk(clip_storage)
+    rt.store.fail_interrupted_jobs()
     try:
         yield
     finally:
@@ -284,12 +286,6 @@ class ClipUpdateRequest(BaseModel):
 
 
 clip_storage = ClipStorage(Path(__file__).resolve().parent.parent / "data" / "clips")
-try:
-    _boot_rt = runtime
-    _boot_rt.store.reconcile_clips_from_disk(clip_storage)
-except Exception:
-    pass
-
 
 def _parse_tags_csv(raw: str) -> list[str]:
     return [t.strip() for t in (raw or "").split(",") if t.strip()]
@@ -631,6 +627,19 @@ def list_clips(
     return rt.store.list_clips(tag=tag, q=q, classroom_id=classroom_id, featured_only=featured_only, limit=limit)
 
 
+@app.get("/api/v1/clips/preloaded-manifest", tags=["clips"])
+def get_preloaded_manifest(rt: EdgeRuntime = Depends(get_runtime)) -> dict[str, Any]:
+    """Return curated/preloaded clips ready for Serverpod seeding & default showcase."""
+    featured = rt.store.list_clips(featured_only=True, limit=50)
+    all_clips = rt.store.list_clips(limit=50)
+    picks = featured if featured else all_clips[:6]
+    return {
+        "serverpod_seed_ready": True,
+        "count": len(picks),
+        "clips": picks,
+    }
+
+
 @app.get("/api/v1/clips/{clip_id}", tags=["clips"])
 def get_clip(clip_id: int, rt: EdgeRuntime = Depends(get_runtime)) -> dict[str, Any]:
     clip = rt.store.get_clip(clip_id)
@@ -924,16 +933,3 @@ def list_featured_clips(
     rt: EdgeRuntime = Depends(get_runtime),
 ) -> list[dict[str, Any]]:
     return rt.store.list_clips(featured_only=True, limit=limit)
-
-
-@app.get("/api/v1/clips/preloaded-manifest", tags=["clips"])
-def get_preloaded_manifest(rt: EdgeRuntime = Depends(get_runtime)) -> dict[str, Any]:
-    """Return curated/preloaded clips ready for Serverpod seeding & default showcase."""
-    featured = rt.store.list_clips(featured_only=True, limit=50)
-    all_clips = rt.store.list_clips(limit=50)
-    picks = featured if featured else all_clips[:6]
-    return {
-        "serverpod_seed_ready": True,
-        "count": len(picks),
-        "clips": picks,
-    }
