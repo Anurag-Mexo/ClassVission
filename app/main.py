@@ -5,6 +5,7 @@ Run with:
 """
 
 from __future__ import annotations
+import shutil
 
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -279,6 +280,15 @@ except Exception:
 def _parse_tags_csv(raw: str) -> list[str]:
     return [t.strip() for t in (raw or "").split(",") if t.strip()]
 
+def _move_across_devices(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        src.replace(dst)
+    except OSError as exc:
+        if exc.errno != 18:
+            raise
+        shutil.copy2(src, dst)
+        src.unlink(missing_ok=True)
 
 def _run_analysis_and_persist(
     *,
@@ -376,7 +386,7 @@ def _run_analysis_and_persist(
         for idx, jpg in enumerate(frames_jpg):
             clip_storage.save_frame(clip_id, idx, jpg)
     if has_video:
-        tmp_mp4.replace(clip_storage.video_path(clip_id))
+        _move_across_devices(tmp_mp4, clip_storage.video_path(clip_id))
     elif tmp_mp4.exists():
         tmp_mp4.unlink(missing_ok=True)
     if rt.settings.privacy_store_raw_video and tmp_path.exists():
