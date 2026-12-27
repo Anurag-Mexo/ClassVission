@@ -1,0 +1,6 @@
+# Optional dependencies ONLY for real CCTV / RTSP / GPU inference pipelines.
+# Not required for Demo Mode.
+# Install manually on an edge inference host with a supported CPU/GPU.
+ultralytics>=8.3.0
+torch>=2.3.0
+torchvision>=0.18.0
